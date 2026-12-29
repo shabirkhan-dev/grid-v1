@@ -1,0 +1,28 @@
+# Keep the build context small. Context is always the monorepo root.
+.git
+.github
+.devcontainer
+.cursor
+.agents
+.vscode
+.idea
+**/.next
+**/dist
+**/coverage
+**/target
+**/node_modules
+**/*.md
+!**/*.mdx
+
+.env
+.env.*
+!.env.example
+env.docker.example
+
+# Host-only / unused for the API and web images
+apps/docs
+apps/c
+scripts
+*.log
+.DS_Store
+Thumbs.db

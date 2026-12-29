@@ -1,0 +1,52 @@
+---
+title: Documentation
+description: Docs for the Grid monorepo (console, API, runner, web, and docs apps).
+---
+
+Welcome to the official documentation for the Grid monorepo.
+
+This project combines modern tooling and a production-minded structure so you can ship the web
+control plane, API, and docs site from one workspace.
+
+## Why this repository
+
+- Monorepo by default with Bun workspaces (`apps/*`, `packages/*`)
+- Bun-first package and task management
+- Shared TypeScript and UI packages across apps
+- Built-in quality gates with oxlint, oxfmt and Lefthook
+- Apps: the console, the API, the runner and launcher, web, and docs
+
+## Start here
+
+<Cards>
+  <Card
+    title="Quick Start"
+    description="Install, bootstrap, and run your first dev session."
+    href="/docs/quick-start"
+  />
+  <Card
+    title="Project Structure"
+    description="Understand how apps, packages, and tooling fit together."
+    href="/docs/project-structure"
+  />
+  <Card
+    title="Commands & Tooling"
+    description="Use the right commands for development and CI workflows."
+    href="/docs/commands-and-tooling"
+  />
+  <Card
+    title="Architecture"
+    description="Baseline layering, boundaries, and enforceable rules."
+    href="/docs/architecture"
+  />
+  <Card
+    title="Docker"
+    description="Postgres Compose setup for local development."
+    href="/docs/docker"
+  />
+  <Card
+    title="Backend API"
+    description="The Grid API contract: health, auth, projects, tasks, notes, and billing."
+    href="/docs/backend-api"
+  />
+</Cards>
