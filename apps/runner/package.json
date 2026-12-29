@@ -1,0 +1,25 @@
+{
+	"name": "runner",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "bun run src/main.ts",
+		"start": "bun run src/main.ts",
+		"lint": "oxlint .",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test",
+		"smoke": "bun run scripts/smoke.ts",
+		"record:agents": "bun run scripts/record-agents.ts",
+		"pair": "bun run src/pair.ts",
+		"restore": "bun run src/restore.ts"
+	},
+	"devDependencies": {
+		"@types/bun": "1.4.2",
+		"typescript": "^6.0.3"
+	},
+	"dependencies": {
+		"@grid/visuals": "workspace:*",
+		"@opencode/client": "2.2.5"
+	}
+}

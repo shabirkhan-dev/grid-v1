@@ -1,0 +1,591 @@
+import { useNavigate, useSearchParams } from "@solidjs/router";
+import type { JSX } from "@solidjs/web";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+
+import {
+	Alert,
+	BellIcon,
+	Button,
+	ChatIcon,
+	CheckIcon,
+	CloseIcon,
+	EmptyState,
+	ExternalIcon,
+	FeedGroup,
+	FeedRow,
+	IconButton,
+	InboxIcon,
+	Kbd,
+	notify,
+	NavLink,
+	NavSection,
+	FolderIcon,
+	InfoStrip,
+	RestoreIcon,
+	Segmented,
+	Skeleton,
+	SpinnerIcon,
+	Text,
+	ToneTile,
+	TrashIcon,
+} from "@/kit";
+import { workspaceHref } from "@/lib/active-workspace";
+import { now as clockNow } from "@/lib/clock";
+import { useCommand } from "@/lib/keybindings";
+import { useAuth } from "@/modules/auth";
+import { relativeTime } from "@/modules/projects/lib/relative-time";
+import { ShellSlot, useShell } from "@/modules/shell";
+
+import { inboxStore } from "../stores/inbox";
+import { KINDS } from "../lib/kinds";
+import type { InboxItem } from "../types/inbox.types";
+
+type View = "needs" | "all" | "done";
+
+const VIEWS: { value: View; label: string; icon: () => JSX.Element }[] = [
+	{ value: "needs", label: "Needs you", icon: () => <BellIcon /> },
+	{ value: "all", label: "All activity", icon: () => <ChatIcon /> },
+	{ value: "done", label: "Done", icon: () => <CheckIcon /> },
+];
+
+function inView(item: InboxItem, view: View): boolean {
+	if (view === "needs") return item.readAt === null;
+	if (view === "done") return item.readAt !== null;
+	return true;
+}
+
+/** "Today", "Yesterday" or "Earlier", by the device's calendar (daylight saving included). */
+export function dayGroup(iso: string, now = clockNow()): string {
+	const today = new Date(now);
+	today.setHours(0, 0, 0, 0);
+	const yesterday = new Date(today);
+	yesterday.setDate(today.getDate() - 1);
+	const at = Date.parse(iso);
+	if (Number.isNaN(at)) return "Earlier";
+	if (at >= today.getTime()) return "Today";
+	if (at >= yesterday.getTime()) return "Yesterday";
+	return "Earlier";
+}
+
+const GROUPS = ["Today", "Yesterday", "Earlier"] as const;
+
+function needLabel(unread: number): string {
+	return unread === 0 ? "Nothing waiting" : `${unread} need${unread === 1 ? "s" : ""} you`;
+}
+
+/**
+ * The Inbox (the Figma Inbox frames): everything waiting on you across every project — an agent
+ * asking for approval, a turn that finished or failed while nobody was looking, and, with GitHub
+ * connected, pull requests wanting a review or failing checks. The panel picks a view (Needs you,
+ * All activity, Done) or a project; desktop lists the items beside the one you are looking at,
+ * phones list them and open each where it lives.
+ */
+export function InboxScreen(): JSX.Element {
+	const auth = useAuth();
+	const shell = useShell();
+	const navigate = useNavigate();
+	const [search, setSearch] = useSearchParams<{ view?: string; project?: string }>();
+	const [revision, setRevision] = createSignal(0);
+	const [selectedId, setSelectedId] = createSignal<string | null>(null);
+	// Picking items to delete many at once.
+	const [selecting, setSelecting] = createSignal(false);
+	const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set<string>());
+	const pick = (id: string) => {
+		const next = new Set(picked());
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		setPicked(next);
+	};
+	const stopSelecting = () => {
+		setSelecting(false);
+		setPicked(new Set<string>());
+	};
+	function remove(ids: readonly string[]): void {
+		const token = auth.token();
+		if (!token || ids.length === 0) return;
+		void inboxStore.remove(token, ids);
+		notify({ title: ids.length === 1 ? "Deleted" : `Deleted ${ids.length}` });
+		stopSelecting();
+	}
+
+	const view = (): View =>
+		search.view === "all" || search.view === "done" ? search.view : "needs";
+	const project = () => search.project ?? null;
+
+	// Arriving reads the inbox; only the page's own Refresh asks GitHub again.
+	createEffect(
+		() => [auth.token(), revision()] as const,
+		([token]) => {
+			if (token) void inboxStore.load(token);
+		},
+	);
+
+	const shown = createMemo(() =>
+		inboxStore
+			.items()
+			.filter((item) => inView(item, view()) && (!project() || item.project === project())),
+	);
+	const countIn = (v: View) => inboxStore.items().filter((item) => inView(item, v)).length;
+	const projects = createMemo(() => {
+		const counts = new Map<string, number>();
+		for (const item of inboxStore.items()) {
+			if (item.readAt === null) counts.set(item.project, (counts.get(item.project) ?? 0) + 1);
+			else if (!counts.has(item.project)) counts.set(item.project, 0);
+		}
+		return [...counts.entries()].map(([slug, unread]) => ({ slug, unread }));
+	});
+	// The one on show beside the list: the one picked, or the first, while it is still listed.
+	const selected = createMemo(
+		() => shown().find((item) => item.id === selectedId()) ?? shown()[0] ?? null,
+	);
+
+	function refresh(): void {
+		const token = auth.token();
+		if (token) void inboxStore.load(token, true);
+		else setRevision((n) => n + 1);
+	}
+
+	function open(item: InboxItem): void {
+		const token = auth.token();
+		if (token) void inboxStore.open(token, item);
+		navigate(item.url);
+	}
+
+	// Each day's rows, by label, so a change re-renders the rows that changed, not every group.
+	const byDay = createMemo(() => {
+		const days = new Map<string, InboxItem[]>();
+		for (const item of shown()) {
+			const label = dayGroup(item.createdAt);
+			days.set(label, [...(days.get(label) ?? []), item]);
+		}
+		return days;
+	});
+	const days = createMemo(() => GROUPS.filter((label) => byDay().has(label)));
+
+	function markDone(item: InboxItem): void {
+		// In Needs you the item leaves the list: the one after it (or before, at the end) is next.
+		if (view() === "needs") {
+			const list = shown();
+			const at = list.findIndex((row) => row.id === item.id);
+			const next = list[at + 1] ?? list[at - 1];
+			if (next) setSelectedId(next.id);
+		}
+		const token = auth.token();
+		if (token) void inboxStore.readItem(token, item.id);
+	}
+
+	function step(by: number): void {
+		const list = shown();
+		const at = list.findIndex((item) => item.id === selected()?.id);
+		const next = list[Math.min(list.length - 1, Math.max(0, at + by))];
+		if (!next) return;
+		setSelectedId(next.id);
+		const row = document.querySelector<HTMLElement>(`[data-feed-id="${CSS.escape(next.id)}"]`);
+		row?.focus();
+		row?.scrollIntoView({ block: "nearest" });
+	}
+
+	// The list's keys act only on the Inbox in view: not under the palette or the drawer.
+	const keysLive = () => shell.desktop() && !shell.paletteOpen() && !shell.drawerOpen();
+
+	// Desktop keys, as the Figma list's footer shows them: E done, J and K next and previous.
+	useCommand("list.next", () => keysLive() && step(1));
+	useCommand("list.previous", () => keysLive() && step(-1));
+	useCommand("list.done", () => {
+		const item = selected();
+		if (!keysLive() || !item) return false;
+		markDone(item);
+	});
+
+	const viewLink = (next: View) =>
+		workspaceHref(`/inbox${next === "needs" ? "" : `?view=${next}`}`);
+
+	return (
+		<div class="flex min-h-0 flex-1 flex-col">
+			<ShellSlot name="crumb">
+				{project() ? project() : VIEWS.find((v) => v.value === view())?.label}
+			</ShellSlot>
+			<ShellSlot name="subtitle">
+				{project()
+					? `${project()} · ${needLabel(inboxStore.unread())}`
+					: needLabel(inboxStore.unread())}
+			</ShellSlot>
+			<ShellSlot name="actions">
+				<Show when={!selecting() && shown().length > 0}>
+					<Button size="sm" variant="ghost" onClick={() => setSelecting(true)}>
+						Select
+					</Button>
+				</Show>
+				<Show when={view() === "done" && shown().length > 0 && !selecting()}>
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() => {
+							const token = auth.token();
+							if (token) void inboxStore.clearDone(token);
+							notify({ title: "Cleared what was done" });
+						}}
+					>
+						Clear done
+					</Button>
+				</Show>
+				<IconButton label="Refresh" size="sm" disabled={inboxStore.loading()} onClick={refresh}>
+					<Show when={inboxStore.loading()} fallback={<RestoreIcon />}>
+						<SpinnerIcon />
+					</Show>
+				</IconButton>
+				<Show when={inboxStore.unread() > 0}>
+					<Button
+						size="sm"
+						icon={<CheckIcon size="sm" />}
+						onClick={() => {
+							const token = auth.token();
+							if (token) void inboxStore.readAll(token);
+						}}
+					>
+						Mark all done
+					</Button>
+				</Show>
+			</ShellSlot>
+			<ShellSlot name="panel">
+				<section aria-label="Inbox views" class="flex flex-col gap-0.5">
+					<For each={VIEWS}>
+						{(item) => (
+							<NavLink
+								href={viewLink(item.value)}
+								icon={item.icon()}
+								label={item.label}
+								current={!project() && view() === item.value}
+								trailing={
+									<Text as="span" size="caption" tone="subtle" tabular>
+										{countIn(item.value) || ""}
+									</Text>
+								}
+							/>
+						)}
+					</For>
+				</section>
+				<Show when={projects().length > 0}>
+					<div class="pt-2">
+						<NavSection label="Projects">
+							<For each={projects()}>
+								{(entry) => (
+									<NavLink
+										href={workspaceHref(
+											`/inbox?view=all&project=${encodeURIComponent(entry.slug)}`,
+										)}
+										icon={<FolderIcon />}
+										label={entry.slug}
+										current={project() === entry.slug}
+										trailing={
+											<Text as="span" size="caption" tone="subtle" tabular>
+												{entry.unread || ""}
+											</Text>
+										}
+									/>
+								)}
+							</For>
+						</NavSection>
+					</div>
+				</Show>
+			</ShellSlot>
+
+			<div class="flex min-h-0 flex-1">
+				<div class="flex min-h-0 w-full flex-col overflow-y-auto overscroll-contain p-2 lg:w-100 lg:shrink-0 lg:border-line lg:border-r">
+					{/* The list's own 8px and this 4px: the 12px gutter every screen shares. */}
+					<div class={`flex flex-col gap-2 px-1 pt-1 pb-2 ${shell.collapsed() ? "" : "lg:hidden"}`}>
+						<Segmented
+							label="Show"
+							block
+							value={view()}
+							onChange={(next) =>
+								setSearch({ view: next === "needs" ? undefined : next, project: undefined })
+							}
+							options={VIEWS.map((v) => ({
+								value: v.value,
+								label: v.value === "all" ? "All" : v.label,
+								count: v.value === "needs" ? inboxStore.unread() : undefined,
+								countTone: "quiet" as const,
+							}))}
+						/>
+						{/* Phones: the bar has no room for the page's actions, so they sit over the list. */}
+						<div class="flex items-center gap-2 lg:hidden">
+							<Show when={project()}>
+								{(slug) => (
+									<Button
+										size="sm"
+										icon={<CloseIcon size="sm" />}
+										onClick={() => setSearch({ project: undefined })}
+									>
+										{slug()}
+									</Button>
+								)}
+							</Show>
+							<span class="flex-1" />
+							<Show when={!selecting() && shown().length > 0}>
+								<Button size="sm" variant="ghost" onClick={() => setSelecting(true)}>
+									Select
+								</Button>
+							</Show>
+							<Show when={inboxStore.unread() > 0}>
+								<Button
+									size="sm"
+									variant="ghost"
+									onClick={() => {
+										const token = auth.token();
+										if (token) void inboxStore.readAll(token);
+									}}
+								>
+									Mark all done
+								</Button>
+							</Show>
+							<IconButton
+								label="Refresh"
+								size="sm"
+								disabled={inboxStore.loading()}
+								onClick={refresh}
+							>
+								<Show when={inboxStore.loading()} fallback={<RestoreIcon />}>
+									<SpinnerIcon />
+								</Show>
+							</IconButton>
+						</div>
+					</div>
+
+					{/* Picking many: how many, all of them, delete, or stop. */}
+					<Show when={selecting()}>
+						<div class="sticky top-0 z-10 flex items-center gap-2 bg-canvas px-2 py-2">
+							<Text size="caption" tone="subtle" class="min-w-0 flex-1">
+								{picked().size ? `${picked().size} selected` : "Tap items to select them"}
+							</Text>
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={() =>
+									setPicked(
+										picked().size === shown().length
+											? new Set<string>()
+											: new Set(shown().map((item) => item.id)),
+									)
+								}
+							>
+								{picked().size === shown().length ? "None" : "All"}
+							</Button>
+							<Button
+								size="sm"
+								variant="danger"
+								icon={<TrashIcon size="sm" />}
+								disabled={picked().size === 0}
+								onClick={() => remove([...picked()])}
+							>
+								Delete
+							</Button>
+							<Button size="sm" variant="ghost" onClick={stopSelecting}>
+								Cancel
+							</Button>
+						</div>
+					</Show>
+
+					<Show when={inboxStore.error()}>
+						{(reason) => (
+							<Alert
+								tone="danger"
+								title={reason()}
+								action={
+									<Button size="sm" onClick={refresh}>
+										Try again
+									</Button>
+								}
+							/>
+						)}
+					</Show>
+
+					<Show
+						when={inboxStore.loaded()}
+						fallback={
+							<div class="flex flex-col gap-1.5 p-1">
+								<Skeleton class="h-16" />
+								<Skeleton class="h-16" />
+								<Skeleton class="h-16" />
+							</div>
+						}
+					>
+						<Show
+							when={shown().length > 0}
+							fallback={
+								<Show when={!inboxStore.error()}>
+									<Show
+										when={view() === "needs"}
+										fallback={
+											<EmptyState
+												icon={<InboxIcon size="md" />}
+												title="Nothing here yet"
+												description="An agent asking for approval, a turn that ended while you were away, or a pull request wanting your review shows up here."
+											/>
+										}
+									>
+										<EmptyState
+											icon={<CheckIcon size="md" />}
+											tone="success"
+											title="You're all caught up"
+											description="When an agent needs a decision, it lands here. Nothing is waiting on you right now."
+											action={
+												<Show when={inboxStore.items().length > 0}>
+													<Button size="sm" onClick={() => setSearch({ view: "all" })}>
+														See what agents did today
+													</Button>
+												</Show>
+											}
+										/>
+									</Show>
+								</Show>
+							}
+						>
+							<For each={days()}>
+								{(label, index) => (
+									<section aria-label={label} class="flex flex-col gap-0.5">
+										<FeedGroup first={index() === 0}>{label}</FeedGroup>
+										<For each={byDay().get(label) ?? []}>
+											{(item) => (
+												<FeedRow
+													tone={KINDS[item.kind].tone}
+													icon={KINDS[item.kind].icon()}
+													title={item.title}
+													meta={item.project}
+													body={item.body}
+													time={relativeTime(item.createdAt)}
+													unread={item.readAt === null}
+													id={item.id}
+													current={!selecting() && shell.desktop() && selected()?.id === item.id}
+													selecting={selecting()}
+													selected={picked().has(item.id)}
+													onClick={() =>
+														selecting()
+															? pick(item.id)
+															: shell.desktop()
+																? setSelectedId(item.id)
+																: open(item)
+													}
+													onLongPress={() => {
+														if (selecting()) return;
+														setSelecting(true);
+														setPicked(new Set([item.id]));
+													}}
+													action={
+														<IconButton
+															label="Delete"
+															size="sm"
+															onClick={(event) => {
+																event.stopPropagation();
+																remove([item.id]);
+															}}
+														>
+															<TrashIcon size="sm" />
+														</IconButton>
+													}
+												/>
+											)}
+										</For>
+									</section>
+								)}
+							</For>
+							<div class="hidden items-center gap-3 px-3 pt-4 pb-2 text-caption text-fg-subtle lg:flex">
+								<span class="flex items-center gap-1">
+									<Kbd>E</Kbd> Done
+								</span>
+								<span class="flex items-center gap-1">
+									<Kbd>J</Kbd> Next
+								</span>
+								<span class="flex items-center gap-1">
+									<Kbd>K</Kbd> Previous
+								</span>
+							</div>
+						</Show>
+					</Show>
+
+					<Show when={inboxStore.loaded() && !inboxStore.error() && !inboxStore.github()}>
+						<Text tone="faint" class="block px-3 pt-3">
+							Connect GitHub to see the review requests and failing checks on your pull requests.
+						</Text>
+					</Show>
+				</div>
+
+				<div class="hidden min-w-0 flex-1 overflow-y-auto lg:block">
+					<Show when={selected()}>
+						{(item) => (
+							<InboxDetail
+								item={item()}
+								project={item().project}
+								onOpen={() => open(item())}
+								onDone={() => markDone(item())}
+								onDelete={() => remove([item().id])}
+							/>
+						)}
+					</Show>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/** The item you are looking at, beside the list (the Figma Inbox detail). */
+function InboxDetail(props: {
+	item: InboxItem;
+	project: string;
+	onOpen: () => void;
+	onDone: () => void;
+	onDelete: () => void;
+}): JSX.Element {
+	const kind = () => KINDS[props.item.kind];
+	return (
+		<article class="mx-auto flex max-w-2xl flex-col gap-4 px-6 py-6 xl:px-14">
+			<header class="flex items-center gap-3">
+				<ToneTile tone={kind().tone} size="lg">
+					{kind().icon()}
+				</ToneTile>
+				<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+					<Text as="h2" size="headline" tone="strong" weight="medium" truncate>
+						{props.item.title}
+					</Text>
+					<Text tone="default" truncate>
+						{props.project}
+					</Text>
+				</div>
+				<Show when={props.item.readAt === null}>
+					<IconButton
+						label="Mark done"
+						shortcut="E"
+						variant="secondary"
+						shape="round"
+						onClick={props.onDone}
+					>
+						<CheckIcon />
+					</IconButton>
+				</Show>
+				<IconButton label="Delete" size="sm" onClick={props.onDelete}>
+					<TrashIcon />
+				</IconButton>
+				<Button size="sm" icon={<ExternalIcon size="sm" />} onClick={props.onOpen}>
+					{kind().open}
+				</Button>
+			</header>
+
+			<InfoStrip
+				trailing={`${props.item.readAt === null ? "Waiting" : "Done"} · ${relativeTime(props.item.createdAt)}`}
+			>
+				{kind().state}
+			</InfoStrip>
+
+			<div class="surface-card flex flex-col gap-4 p-6">
+				<Text size="body-lg" tone="strong" lines>
+					{props.item.body}
+				</Text>
+				<div class="flex justify-end">
+					<Button variant="primary" onClick={props.onOpen}>
+						{kind().open}
+					</Button>
+				</div>
+			</div>
+		</article>
+	);
+}

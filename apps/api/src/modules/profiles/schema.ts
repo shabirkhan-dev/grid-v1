@@ -1,0 +1,26 @@
+import * as z from "zod";
+
+import { webUrl } from "../../http/validate";
+
+const optionalText = (maximum: number) => z.string().trim().max(maximum).nullable().optional();
+
+export const updateProfileSchema = z
+	.object({
+		username: z
+			.string()
+			.trim()
+			.toLowerCase()
+			.min(3)
+			.max(64)
+			.regex(/^[a-z0-9._-]+$/)
+			.optional(),
+		displayName: optionalText(100),
+		avatarUrl: webUrl(2048).nullable().optional(),
+		bio: optionalText(280),
+		timezone: optionalText(64),
+		locale: optionalText(16),
+	})
+	.strict()
+	.refine((input) => Object.keys(input).length > 0, "At least one profile field is required");
+
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;

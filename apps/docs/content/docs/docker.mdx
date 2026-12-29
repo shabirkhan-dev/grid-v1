@@ -1,0 +1,12 @@
+---
+title: Docker
+description: Historical Docker configuration for legacy Grid v1.
+---
+
+The original container and Compose definitions are retained as source reference, not as a
+production deployment recipe. They use legacy Grid service names, local image names, volumes
+and ports that can collide with another Grid installation.
+
+Never run these on a machine or Docker daemon that hosts Grid 2, reuse its volumes, or share its
+database or deployment credentials. The public legacy release is source-only. For a developer
+setup, use a new isolated VM and follow [Portable Grid v1](/docs/portable).

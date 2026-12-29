@@ -1,0 +1,57 @@
+---
+title: Portable Grid v1
+description: Isolated developer setup for the original legacy source snapshot.
+---
+
+# Legacy source-only setup
+
+The historical Grid v1 implementation is provided for study and development, not for production
+deployment. Its old one-line installer, global `grid` service manager, standalone runner installer,
+and automatic updates shared system paths and names with other Grid editions and are disabled.
+
+Use a fresh isolated development VM or newly created Codespace with no existing Grid services,
+provider credentials, Docker daemon/volumes, production database, pairing tokens or imported
+environment secrets. Do not point this checkout at Grid 2.
+
+## From a checkout
+
+Install Bun 1.4.2 on the isolated machine, then:
+
+```bash
+git clone https://github.com/shabirkhan-dev/grid-v1.git
+cd grid-v1
+bun install --frozen-lockfile
+env -u DATABASE_URL -u GRID_DATABASE_URL -u GRID_PUBLIC_URL -u TS_AUTH_KEY \
+  GRID_DATA_DIR="$PWD/.grid-v1-dev" GRID_PROJECTS_DIR="$PWD/.grid-v1-dev/projects" \
+  GRID_PORT=18080 GRID_API_PORT=14000 GRID_RUNNER_PORT=14100 GRID_PAIRING=0 MACHINES_MANAGED=false \
+  bun run grid
+```
+
+The launcher builds the Solid PWA, starts the API and runner, creates new data/keys, uses an
+embedded PGlite database, and prints the one-time owner setup link. Open it only inside your
+isolated environment. The gateway binds to all interfaces; do not expose it on the internet.
+Stop the launcher with Ctrl+C. Everything belongs to the checkout's `.grid-v1-dev` directory.
+
+## Runtime architecture
+
+Grid v1 runs the Solid/Vite console, Hono/Bun API and Bun runner. The API stores workspaces,
+projects, tasks and notes. Agent threads and files are handled by the runner. The launcher sends
+the API and runner through the local console gateway.
+
+## GitHub Codespaces
+
+A dedicated new Codespace can be used for development; do not attach the private Grid 2
+environment or copy its Codespaces secrets. The historical Dev Container tooling remains as source
+but is not a public production deployment recipe.
+
+## Team machines and pairing
+
+The original runner/environment protocols remain in the source. Automatic installation and
+updates are intentionally unavailable in this edition. Do not pair a Grid v1 instance with an
+existing Grid 2 installation.
+
+## Deployment and updates
+
+This legacy source snapshot has no supported production deployment or system service upgrade
+procedure. Use a fresh isolated checkout if you want another source revision. The historical
+installer and update endpoints reject execution safely.

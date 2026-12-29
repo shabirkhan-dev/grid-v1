@@ -1,0 +1,5 @@
+# Legacy Grid v1 source-only release: the default Compose entrypoint is deliberately disabled.
+# Historical Compose fragments are retained under docker/compose for reference. Never run
+# them against a Docker daemon, volumes or ports used by Grid 2.
+name: grid-v1-source-only
+services: {}

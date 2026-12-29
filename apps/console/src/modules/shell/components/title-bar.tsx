@@ -1,0 +1,198 @@
+import { useLocation, useNavigate } from "@solidjs/router";
+import type { JSX } from "@solidjs/web";
+import { Loading, Show } from "solid-js";
+
+import { EditIcon, IconButton, JOINED_BUTTON, Row, SidebarIcon, Text } from "@/kit";
+import { useWorkspace } from "@/modules/projects";
+
+import { useShell } from "../context/shell-context";
+
+import { PROJECT_PAGE, ProjectSwitcher } from "./project-switcher";
+import { sectionTitle } from "./sidebar";
+
+/**
+ * Where you are, as the Figma top bar's breadcrumb: the section in the muted ink, then — on a
+ * project's page (board, files, pull requests, notes) — the project, which switches to another
+ * project's same page.
+ */
+export function Breadcrumb(): JSX.Element {
+	const shell = useShell();
+	const workspace = useWorkspace();
+	const location = useLocation();
+	// A step after the section: the project of a project's page, or the screen's own (a view).
+	const projectPage = () => PROJECT_PAGE.test(location.pathname) || shell.crumb() !== null;
+
+	return (
+		<Row gap={1.5} class="min-w-0">
+			<Text
+				as={projectPage() ? "span" : "h1"}
+				tone={projectPage() ? "default" : "strong"}
+				weight={projectPage() ? "regular" : "medium"}
+				truncate
+				class="shrink-0"
+			>
+				{sectionTitle(location.pathname)}
+			</Text>
+			<Show when={shell.crumb()}>
+				{(crumb) => (
+					<>
+						<Text as="span" tone="subtle" aria-hidden="true">
+							/
+						</Text>
+						<h1 class="min-w-0 truncate font-medium text-body text-fg">{crumb()()}</h1>
+					</>
+				)}
+			</Show>
+			<Show when={!shell.crumb() && PROJECT_PAGE.test(location.pathname)}>
+				<Text as="span" tone="subtle" aria-hidden="true">
+					/
+				</Text>
+				<Loading fallback={<span />}>
+					<Row gap={2} class="min-w-0">
+						<h1 class="min-w-0">
+							<ProjectSwitcher />
+						</h1>
+						<Show when={workspace.activeSlug()}>
+							<Text
+								as="span"
+								size="caption"
+								tone="subtle"
+								tabular
+								class="hidden shrink-0 whitespace-nowrap sm:inline"
+							>
+								{workspace.tasks().length} task{workspace.tasks().length === 1 ? "" : "s"}
+							</Text>
+						</Show>
+					</Row>
+				</Loading>
+			</Show>
+		</Row>
+	);
+}
+
+/**
+ * A new thread, in this project if one is open: the phone header's action, in thumb reach and the
+ * same on every screen. On its own a round button; `joined`, the last segment of a screen's pill
+ * (a thread puts its context and details beside it). A screen's other actions sit in its pane.
+ */
+export function NewThreadButton(props: { joined?: boolean }): JSX.Element {
+	const workspace = useWorkspace();
+	const navigate = useNavigate();
+	const open = () => {
+		const slug = workspace.currentSlug();
+		navigate(slug ? `/chat/${slug}` : "/chat");
+	};
+	return (
+		<Show
+			when={props.joined}
+			fallback={
+				<IconButton label="New thread" variant="secondary" shape="round" size="lg" onClick={open}>
+					<EditIcon />
+				</IconButton>
+			}
+		>
+			<button type="button" aria-label="New thread" class={JOINED_BUTTON} onClick={open}>
+				<EditIcon />
+			</button>
+		</Show>
+	);
+}
+
+/** The desktop top bar (52px, the Figma Top bar): the screen's tabs, or the breadcrumb. */
+export function TitleBar(): JSX.Element {
+	const shell = useShell();
+
+	return (
+		<header class="rule-fade-b flex h-13 shrink-0 select-none items-center gap-2 pr-3 pl-5">
+			<div class="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none]">
+				<Show when={shell.tabs()} fallback={<Breadcrumb />}>
+					{(tabs) => <>{tabs()()}</>}
+				</Show>
+			</div>
+			<Show when={shell.actions()}>
+				{(actions) => <div class="flex shrink-0 items-center gap-2">{actions()()}</div>}
+			</Show>
+		</header>
+	);
+}
+
+/**
+ * The phone header (the Figma mobile header): a round button for the drawer, where you are in
+ * the middle, and a round button for a new thread — 44px each, 16px from the edges.
+ */
+export function TopBar(): JSX.Element {
+	const shell = useShell();
+	const location = useLocation();
+
+	return (
+		<header class="z-30 shrink-0 bg-surface pt-safe">
+			<Row gap={2} class="h-16 px-gutter">
+				<Show
+					when={shell.leading()}
+					fallback={
+						<IconButton
+							label="Open navigation"
+							aria-haspopup="dialog"
+							variant="secondary"
+							shape="round"
+							size="lg"
+							onClick={() => shell.setDrawerOpen(true)}
+						>
+							<SidebarIcon />
+						</IconButton>
+					}
+				>
+					{(leading) => <>{leading()()}</>}
+				</Show>
+				<div class="flex min-w-0 flex-1 items-center justify-center overflow-x-auto [scrollbar-width:none]">
+					<Show when={!shell.heading()} fallback={<>{shell.heading()?.()}</>}>
+						<Show
+							when={shell.tabs()}
+							fallback={
+								<Show
+									when={PROJECT_PAGE.test(location.pathname)}
+									fallback={
+										<div class="flex min-w-0 flex-col items-center">
+											<Text as="h1" tone="strong" weight="medium" size="body-lg" truncate>
+												{sectionTitle(location.pathname)}
+											</Text>
+											<Show when={shell.subtitle()}>
+												{(subtitle) => (
+													<Text size="caption" tone="subtle" truncate>
+														{subtitle()()}
+													</Text>
+												)}
+											</Show>
+										</div>
+									}
+								>
+									<Loading fallback={<span />}>
+										<h1 class="min-w-0">
+											<ProjectSwitcher />
+										</h1>
+									</Loading>
+								</Show>
+							}
+						>
+							{(tabs) => (
+								<div class="flex min-w-0 flex-col items-center">
+									{tabs()()}
+									<Show when={shell.subtitle()}>
+										{(subtitle) => (
+											<Text size="caption" tone="subtle" truncate>
+												{subtitle()()}
+											</Text>
+										)}
+									</Show>
+								</div>
+							)}
+						</Show>
+					</Show>
+				</div>
+				<Show when={shell.trailing()} fallback={<NewThreadButton />}>
+					{(trailing) => <>{trailing()()}</>}
+				</Show>
+			</Row>
+		</header>
+	);
+}
